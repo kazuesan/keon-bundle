@@ -106,3 +106,129 @@ if($('feedback')){var prior=read('feedback',null);if(prior){$('rating').value=pr
 refresh();
 if('IntersectionObserver' in window&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches){var observer=new IntersectionObserver(function(entries){entries.forEach(function(e){if(e.isIntersecting){e.target.classList.add('reveal');observer.unobserve(e.target);}});},{threshold:.1});document.querySelectorAll('.cat-card,.split').forEach(function(e){observer.observe(e);});}
 })();
+
+// KEON BUNDLE V3.6 — original background music, opt-in per browsing session.
+(function () {
+  'use strict';
+  if (document.getElementById('keon-music-player')) return;
+  var stateKey = 'keon-music-session-v1';
+  var volumeKey = 'keon-music-volume-v1';
+  var previous = {};
+  var preferredVolume = 0.18;
+  try {
+    previous = JSON.parse(sessionStorage.getItem(stateKey) || '{}') || {};
+    var storedVolume = localStorage.getItem(volumeKey);
+    if (storedVolume !== null && Number.isFinite(Number(storedVolume))) {
+      preferredVolume = Math.max(0, Math.min(1, Number(storedVolume)));
+    }
+  } catch (e) { /* Playback still works if storage is unavailable. */ }
+
+  var player = document.createElement('div');
+  player.id = 'keon-music-player';
+  player.className = 'keon-music-player';
+  player.setAttribute('role', 'group');
+  player.setAttribute('aria-label', 'Background music controls');
+  player.innerHTML =
+    '<button type="button" class="keon-music-toggle" aria-label="Play background music" aria-pressed="false" title="Play background music">' +
+      '<span class="keon-music-icon" aria-hidden="true"></span>' +
+    '</button>' +
+    '<div class="keon-music-info">' +
+      '<span class="keon-music-title">KEON RADIO</span>' +
+      '<span class="keon-music-status" aria-live="polite">Vintage hip-hop · Off</span>' +
+    '</div>' +
+    '<label class="keon-volume-label" title="Music volume">' +
+      '<span class="keon-volume-icon" aria-hidden="true"></span>' +
+      '<input type="range" class="keon-volume" aria-label="Background music volume" min="0" max="100" step="1" value="18" />' +
+    '</label>';
+  var audio = document.createElement('audio');
+  audio.id = 'keon-background-audio';
+  audio.src = 'assets/keon-beat.mp3';
+  audio.loop = true;
+  audio.preload = 'none';
+  audio.volume = preferredVolume;
+  audio.setAttribute('aria-hidden', 'true');
+  player.appendChild(audio);
+  document.body.appendChild(player);
+
+  var toggle = player.querySelector('.keon-music-toggle');
+  var status = player.querySelector('.keon-music-status');
+  var volume = player.querySelector('.keon-volume');
+  volume.value = Math.round(preferredVolume * 100);
+  var wantsPlayback = previous.playing === true;
+  var resumeAt = Number(previous.position);
+  var pending = false;
+  var leaving = false;
+
+  function storeState() {
+    try {
+      sessionStorage.setItem(stateKey, JSON.stringify({
+        playing: wantsPlayback,
+        position: Number.isFinite(audio.currentTime) ? audio.currentTime : 0
+      }));
+    } catch (e) { /* Optional persistence. */ }
+  }
+  function update(message) {
+    var playing = !audio.paused && !audio.ended;
+    player.classList.toggle('is-playing', playing);
+    toggle.setAttribute('aria-pressed', playing ? 'true' : 'false');
+    toggle.setAttribute('aria-label', playing ? 'Pause background music' : 'Play background music');
+    toggle.title = playing ? 'Pause background music' : 'Play background music';
+    status.textContent = message || (playing ? 'Vintage hip-hop · Playing' : 'Vintage hip-hop · Off');
+  }
+  function tryPlay() {
+    if (pending) return;
+    wantsPlayback = true;
+    pending = true;
+    update('Loading beat…');
+    var promise;
+    try { promise = audio.play(); } catch (e) { promise = Promise.reject(e); }
+    Promise.resolve(promise).then(function () {
+      pending = false;
+      update();
+      storeState();
+    }).catch(function () {
+      pending = false;
+      wantsPlayback = false;
+      update(audio.error ? 'Audio unavailable · Try again' : 'Tap play to listen');
+      storeState();
+    });
+  }
+  toggle.addEventListener('click', function () {
+    if (!audio.paused || pending) {
+      wantsPlayback = false;
+      audio.pause();
+      update();
+      storeState();
+    } else {
+      tryPlay();
+    }
+  });
+  volume.addEventListener('input', function () {
+    audio.volume = Number(volume.value) / 100;
+    try { localStorage.setItem(volumeKey, String(audio.volume)); } catch (e) {}
+  });
+  audio.addEventListener('loadedmetadata', function () {
+    if (Number.isFinite(resumeAt) && resumeAt > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+      try { audio.currentTime = resumeAt % audio.duration; } catch (e) {}
+    }
+    resumeAt = 0;
+  });
+  audio.addEventListener('playing', function () { update(); storeState(); });
+  audio.addEventListener('pause', function () {
+    update();
+    if (!leaving) storeState();
+  });
+  audio.addEventListener('error', function () { wantsPlayback = false; update('Audio unavailable'); storeState(); });
+  window.addEventListener('pagehide', function () { leaving = true; storeState(); });
+  window.addEventListener('pageshow', function (event) {
+    leaving = false;
+    if (event.persisted && wantsPlayback && audio.paused) tryPlay();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') storeState();
+  });
+  // Fresh visits are silent. Resume only if a visitor previously pressed play.
+  // Browser autoplay rules can block an automatic resume; the button stays usable.
+  if (wantsPlayback) tryPlay();
+  else update();
+})();
